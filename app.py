@@ -19,7 +19,7 @@ PRELOAD_HEADERS = ["ID", "Progress", "Loader", "Waktu Preload", "Zona Mezzanine"
 
 MANIFEST_WS_NAME = "Manifest log"
 MANIFEST_ITEMS_WS_NAME = "Manifest Items"
-MANIFEST_ITEMS_HEADERS = ["Nomor Manifest", "ID", "Zona Mezzanine", "Jumlah Box"]
+MANIFEST_ITEMS_HEADERS = ["Nomor Manifest", "ID", "Zona Mezzanine", "Jumlah Box", "Grup Gabungan", "Box Gabungan"]
 
 MAKS_MANIFEST_DELIVERED = 10
 
@@ -114,8 +114,17 @@ def get_or_init_manifest_items_ws(sh):
         ws_i.append_row(MANIFEST_ITEMS_HEADERS)
         return ws_i
 
-    if not ws_i.row_values(1):
+    header_i = [str(h).strip() for h in ws_i.row_values(1)]
+    if not header_i:
         ws_i.append_row(MANIFEST_ITEMS_HEADERS)
+    else:
+        kolom_baru = [
+            gspread.Cell(1, urut, nama)
+            for urut, nama in enumerate(MANIFEST_ITEMS_HEADERS, start=1)
+            if nama not in header_i and urut > len(header_i)
+        ]
+        if kolom_baru:
+            ws_i.update_cells(kolom_baru)
     return ws_i
 
 
@@ -247,7 +256,91 @@ def status_efektif_id(raw_status, progress, jumlah_box, delivered_box=0):
     if raw == "on delivery":
         return "On Delivery"
     return tentukan_status_id(progress, jumlah_box, box_terkirim=0)
+def bangun_grup_gabungan(df_items):
+    """{nomor_manifest: {label_grup: {"ids": [...], "box": total_box_gabungan}}} dari sheet Manifest Items."""
+    hasil = {}
+    if df_items is None or df_items.empty or "Grup Gabungan" not in df_items.columns:
+        return hasil
+    for _, r in df_items.iterrows():
+        nomor = str(r.get("Nomor Manifest", "")).strip()
+        label = str(r.get("Grup Gabungan", "")).strip()
+        if not nomor or label.lower() in ("", "nan", "none"):
+            continue
+        g = hasil.setdefault(nomor, {}).setdefault(label, {"ids": [], "box": ke_int(r.get("Box Gabungan", 0))})
+        id_i = bersihkan_id(r.get("ID", ""))
+        if id_i and id_i not in g["ids"]:
+            g["ids"].append(id_i)
+    return hasil
 
+
+def simpan_grup_gabungan(ws_items, nomor, ids_gabung, target_box):
+    """Menandai baris-baris ID yang digabung pada manifest dengan satu label grup dan total box gabungan."""
+    nilai = ws_items.get_all_values()
+    header = [str(h).strip() for h in nilai[0]] if nilai else []
+    kol_grup = header.index("Grup Gabungan") + 1 if "Grup Gabungan" in header else 5
+    kol_box = header.index("Box Gabungan") + 1 if "Box Gabungan" in header else 6
+
+    label_terpakai, baris_target = set(), []
+    for i, baris in enumerate(nilai, start=1):
+        if i == 1 or len(baris) < 2 or str(baris[0]).strip() != str(nomor):
+            continue
+        if len(baris) >= kol_grup and str(baris[kol_grup - 1]).strip():
+            label_terpakai.add(str(baris[kol_grup - 1]).strip())
+        if bersihkan_id(baris[1]) in ids_gabung:
+            baris_target.append(i)
+
+    n = 1
+    while f"G{n}" in label_terpakai:
+        n += 1
+    label = f"G{n}"
+
+    sel = []
+    for i in baris_target:
+        sel.append(gspread.Cell(i, kol_grup, label))
+        sel.append(gspread.Cell(i, kol_box, int(target_box)))
+    if sel:
+        ws_items.update_cells(sel)
+    return label
+
+
+def gabungkan_baris_grup(df, kol_id, grup_aktif, ids_dalam_manifest):
+    """Mengganti baris ID-ID yang digabung menjadi satu baris: ID berisi daftar ID, box = box gabungan."""
+    if df is None or df.empty or not grup_aktif or kol_id not in df.columns:
+        return df
+
+    id_ke_grup = {}
+    for label, g in grup_aktif.items():
+        anggota = [i for i in g["ids"] if i in ids_dalam_manifest]
+        for i in anggota:
+            id_ke_grup[i] = (label, anggota, g["box"])
+    if not id_ke_grup:
+        return df
+
+    baris_baru, sudah = [], set()
+    for _, r in df.iterrows():
+        cid = bersihkan_id(r[kol_id])
+        if cid not in id_ke_grup:
+            baris_baru.append(r)
+            continue
+        label, anggota, box = id_ke_grup[cid]
+        if label in sudah:
+            continue
+        sudah.add(label)
+        r2 = r.copy()
+        r2[kol_id] = ", ".join(anggota)
+        r2["Jumlah Box"] = str(box)
+        if "Progress" in r2.index:
+            r2["Progress"] = ""
+        if "Zona Mezzanine" in r2.index:
+            zona_anggota = []
+            for _, rr in df.iterrows():
+                if bersihkan_id(rr[kol_id]) in anggota:
+                    z = str(rr.get("Zona Mezzanine", "")).strip()
+                    if z and z.lower() not in ("nan", "none") and z not in zona_anggota:
+                        zona_anggota.append(z)
+            r2["Zona Mezzanine"] = "; ".join(zona_anggota)
+        baris_baru.append(r2)
+    return pd.DataFrame(baris_baru).reset_index(drop=True)
 
 def tulis_items_manifest(ws_items, nomor, items):
     baris = [[nomor, id_i, zona_i, int(box_i)] for id_i, zona_i, box_i in items if box_i > 0]
@@ -538,7 +631,8 @@ def generate_manifest_excel(mnf_num, wilayah, creator_name, waktu_buat, df_items
 
         total_box += box_qty
 
-        ws.row_dimensions[current_row].height = 20
+        baris_id = max(1, -(-len(r_id) // 28))
+        ws.row_dimensions[current_row].height = max(20, 15 * baris_id + 5)
 
         c_no = ws.cell(row=current_row, column=1, value=i)
         c_no.alignment = Alignment(horizontal="center", vertical="center")
@@ -546,7 +640,7 @@ def generate_manifest_excel(mnf_num, wilayah, creator_name, waktu_buat, df_items
         c_no.border = border_thin
 
         c_id = ws.cell(row=current_row, column=2, value=r_id)
-        c_id.alignment = Alignment(horizontal="center", vertical="center")
+        c_id.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         c_id.font = font_normal
         c_id.border = border_thin
 
@@ -580,7 +674,7 @@ def generate_manifest_excel(mnf_num, wilayah, creator_name, waktu_buat, df_items
     ws.cell(row=current_row, column=4, value="").border = border_thin
 
     ws.column_dimensions['A'].width = 8
-    ws.column_dimensions['B'].width = 25
+    ws.column_dimensions['B'].width = 32
     ws.column_dimensions['C'].width = 28
     ws.column_dimensions['D'].width = 28
 
@@ -916,6 +1010,7 @@ else:
             items_by_mnf, manifest_lama, status_manifest_map,
             terkirim_total, terkirim_zona, delivered_total
         ) = olah_data_manifest(df_manifest_wilayah, df_items_semua, df_branch_all)
+        grup_by_mnf = bangun_grup_gabungan(df_items_semua)
 
         tab_aktif = st.radio(
             "Menu Cabang:",
@@ -2100,9 +2195,24 @@ else:
                                                     current_total_box = int(float(row_values[tbox_idx - 1])) if len(row_values) >= tbox_idx and row_values[tbox_idx - 1] != '' else 0
                                                 except Exception:
                                                     current_total_box = 0
-                                                box_terpilih = sum(b for i_i, _, b in items_aktif if i_i in selected_ids_to_merge)
-                                                if box_terpilih > 0:
-                                                    new_total_box = max(0, current_total_box - box_terpilih) + int(target_combined_box)
+                                                grup_aktif = grup_by_mnf.get(str(active_mnf).strip(), {})
+                                                ids_final = list(selected_ids_to_merge)
+                                                for g_lama in grup_aktif.values():
+                                                    if any(i_g in g_lama["ids"] for i_g in selected_ids_to_merge):
+                                                        ids_final += [i_g for i_g in g_lama["ids"] if i_g not in ids_final]
+                                                simpan_grup_gabungan(ws_items, str(active_mnf).strip(), ids_final, int(target_combined_box))
+                                                
+                                                # Total manifest = box ID yang tidak digabung + total box tiap grup gabungan
+                                                if items_aktif:
+                                                    grup_lain = [g for g in grup_aktif.values() if not any(i_g in g["ids"] for i_g in ids_final)]
+                                                    id_terkelompok = set(ids_final)
+                                                    for g in grup_lain:
+                                                        id_terkelompok |= set(g["ids"])
+                                                    new_total_box = (
+                                                        sum(b for i_i, _, b in items_aktif if i_i not in id_terkelompok)
+                                                        + sum(g["box"] for g in grup_lain)
+                                                        + int(target_combined_box)
+                                                    )
                                                 else:
                                                     new_total_box = int(target_combined_box)
 
@@ -2113,7 +2223,7 @@ else:
                                                     if "local_df_preload" in k or "has_unsaved_changes" in k:
                                                         del st.session_state[k]
 
-                                                flash("success", f"Berhasil menggabungkan ID ({', '.join(selected_ids_to_merge)}) menjadi total **{target_combined_box} box** pada manifest ini!")
+                                                flash("success", f"Berhasil menggabungkan ID ({', '.join(ids_final)}) menjadi total **{target_combined_box} box** pada manifest ini!")
                                                 st.rerun()
                                             else:
                                                 st.error("Baris manifest tidak ditemukan di database.")
@@ -2162,6 +2272,11 @@ else:
 
                             if "clean_id" in df_detail_manifest.columns:
                                 df_detail_manifest = df_detail_manifest.drop(columns=["clean_id"])
+
+                            df_detail_manifest = gabungkan_baris_grup(
+                                df_detail_manifest, col_id_name,
+                                grup_by_mnf.get(str(active_mnf).strip(), {}), ids_in_manifest
+                            )
                         else:
                             df_detail_manifest = pd.DataFrame()
                     else:
