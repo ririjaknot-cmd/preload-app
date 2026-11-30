@@ -330,7 +330,7 @@ def gabungkan_baris_grup(df, kol_id, grup_aktif, ids_dalam_manifest):
         r2[kol_id] = ", ".join(anggota)
         r2["Jumlah Box"] = str(box)
         if "Progress" in r2.index:
-            r2["Progress"] = ""
+            r2["Progress"] = str(box)
         if "Zona Mezzanine" in r2.index:
             zona_anggota = []
             for _, rr in df.iterrows():
@@ -2256,6 +2256,7 @@ else:
                                         "" if v is None or str(v).strip().lower() in ["nan", "none", "nat"] else str(v).split(".")[0].strip()
                                         for v in target_s.tolist()
                                     ]
+                            df_detail_manifest[col_id_name] = df_detail_manifest["clean_id"]
 
                             if items_aktif:
                                 box_per_id = {}
