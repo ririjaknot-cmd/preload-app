@@ -410,7 +410,9 @@ def gabungkan_baris_grup(df, kol_id, grup_aktif, ids_dalam_manifest):
             if sisa > 0:
                 r3 = r.copy()
                 r3["Jumlah Box"] = str(sisa)
-                baris_baru.append(r3)
+                if "Progress" in r3.index and str(r3["Progress"]).strip() != "":
+                    r3["Progress"] = str(max(0, ke_int(r3["Progress"]) - box_tergabung[cid]))
+                baris_baru.append(r3)       
         else:
             baris_baru.append(r)
     return pd.DataFrame(baris_baru).reset_index(drop=True)
