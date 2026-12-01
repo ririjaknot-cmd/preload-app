@@ -2260,7 +2260,7 @@ else:
                             disabled=manifest_terkunci
                         )
 
-                        btn_submit_merge = st.button("🔄 Buat ID Gabungan", type="primary", key=f"btn_gab_{active_mnf}", disabled=manifest_terkunci)
+                        btn_submit_merge = st.button("Buat ID Gabungan", type="primary", key=f"btn_gab_{active_mnf}", disabled=manifest_terkunci)
 
                         if btn_submit_merge:
                             if not selected_ids_to_merge:
