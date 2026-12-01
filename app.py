@@ -1766,10 +1766,6 @@ else:
                 idx_disembunyikan = idx_delivered[:jumlah_sembunyi]
                 df_manifest_tampil = df_manifest_wilayah.drop(index=idx_disembunyikan)
                 if jumlah_sembunyi > 0:
-                    st.caption(
-                        f"Menampilkan {MAKS_MANIFEST_DELIVERED} manifest Delivered terbaru. "
-                        f"{jumlah_sembunyi} manifest Delivered yang lebih lama disembunyikan agar halaman tetap ringan."
-                    )
 
                 for idx, m_row in df_manifest_tampil.iterrows():
                     mnf_num = str(m_row.get("Nomor Manifest", ""))
