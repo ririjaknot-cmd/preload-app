@@ -22,6 +22,7 @@ MANIFEST_ITEMS_WS_NAME = "Manifest Items"
 MANIFEST_ITEMS_HEADERS = ["Nomor Manifest", "ID", "Zona Mezzanine", "Jumlah Box", "Grup Gabungan", "Box Gabungan"]
 
 MAKS_MANIFEST_DELIVERED = 10
+KATEGORI_BARANG_LAIN = ["Invoice", "CS", "Titipan"]
 
 WIB = datetime.timezone(datetime.timedelta(hours=7))
 
@@ -416,6 +417,33 @@ def gabungkan_baris_grup(df, kol_id, grup_aktif, ids_dalam_manifest):
         else:
             baris_baru.append(r)
     return pd.DataFrame(baris_baru).reset_index(drop=True)
+
+def tambah_baris_barang_lain(df, box_lain, tujuan):
+    """Menambah baris Invoice/CS/Titipan ke tabel detail: Jumlah Box = Progress = jumlah box barang tersebut."""
+    if not box_lain:
+        return df
+    ada_df = df is not None and not df.empty
+    kolom = list(df.columns) if ada_df else ["ID", "Tujuan Pengiriman", "Jumlah Box", "Progress"]
+    for k in ("Jumlah Box", "Progress"):
+        if k not in kolom:
+            kolom.append(k)
+    kol_id = "ID" if "ID" in kolom else ("id request" if "id request" in kolom else "ID")
+    if kol_id not in kolom:
+        kolom.insert(0, kol_id)
+
+    baris = []
+    for kategori, box in box_lain.items():
+        r = {c: "" for c in kolom}
+        r[kol_id] = kategori
+        r["Jumlah Box"] = str(box)
+        r["Progress"] = str(box)
+        if "Tujuan Pengiriman" in r:
+            r["Tujuan Pengiriman"] = tujuan
+        baris.append(r)
+    tambahan = pd.DataFrame(baris, columns=kolom)
+    if not ada_df:
+        return tambahan
+    return pd.concat([df, tambahan], ignore_index=True)
 
 def tulis_items_manifest(ws_items, nomor, items):
     baris = [[nomor, id_i, zona_i, int(box_i)] for id_i, zona_i, box_i in items if box_i > 0]
@@ -1899,7 +1927,7 @@ else:
                                             _t, _z, delivered_baru = hitung_pengiriman(items_by_mnf, status_manifest_baru)
 
                                             id_untuk_status = list(dict.fromkeys(
-                                                [i_i for i_i, _, _ in items_by_mnf.get(mnf_num.strip(), [])] + manifest_id_list
+                                                [i_i for i_i, _, _ in items_by_mnf.get(mnf_num.strip(), []) if i_i not in KATEGORI_BARANG_LAIN] + manifest_id_list
                                             ))
                                             status_updates = {}
                                             for r_id_str in id_untuk_status:
@@ -1964,7 +1992,7 @@ else:
                                             _t, _z, delivered_baru = hitung_pengiriman(items_tanpa_ini, status_manifest_baru)
 
                                             id_untuk_status = list(dict.fromkeys(
-                                                ids_to_restore + [i_i for i_i, _, _ in items_by_mnf.get(mnf_num.strip(), [])]
+                                                ids_to_restore + [i_i for i_i, _, _ in items_by_mnf.get(mnf_num.strip(), []) if i_i not in KATEGORI_BARANG_LAIN]
                                             ))
                                             if id_untuk_status:
                                                 restore_updates = {}
@@ -2009,7 +2037,7 @@ else:
                         box_tampilkan = str(sum(b for _, _, b in items_aktif))
                     else:
                         box_tampilkan = str(row_info.get('Jumlah Box', '0')).split('.')[0]
-                    st.info(f"**Zona Terliput:** {row_info.get('Zona Mezzanine')} | **Jumlah Box:** {box_tampilkan} | **Waktu Buat:** {row_info.get('Waktu Buat')}")
+                    st.info(f"**Daftar Zona:** {row_info.get('Zona Mezzanine')} | **Jumlah Box:** {box_tampilkan} | **Waktu Buat:** {row_info.get('Waktu Buat')}")
 
                     if manifest_terkunci:
                         st.caption("Manifest berstatus Delivered: hanya dapat dilihat dan didownload.")
@@ -2350,7 +2378,97 @@ else:
                                         st.error("Baris manifest tidak ditemukan di database.")
                                 except Exception as e:
                                     st.error(f"Gagal membatalkan gabungan: {e}")
+                    box_lain_aktif = {}
+                    for i_i, _, b_i in items_aktif:
+                        if i_i in KATEGORI_BARANG_LAIN:
+                            box_lain_aktif[i_i] = box_lain_aktif.get(i_i, 0) + b_i
 
+                    with st.expander("📦 Tambah Invoice / CS / Titipan", expanded=False):
+                        st.markdown("Tambahkan barang non-ID ke manifest ini. Jumlah box masuk ke total manifest dan surat jalan.")
+                        if box_lain_aktif:
+                            st.caption("Saat ini: " + ", ".join(f"{k_l} {v_l} box" for k_l, v_l in box_lain_aktif.items()))
+
+                        kategori_lain = st.selectbox(
+                            "Kategori Barang:",
+                            KATEGORI_BARANG_LAIN,
+                            key=f"lain_kat_{active_mnf}",
+                            disabled=manifest_terkunci
+                        )
+                        jumlah_lain = st.number_input(
+                            "Jumlah Box:",
+                            min_value=1,
+                            value=1,
+                            step=1,
+                            key=f"lain_box_{active_mnf}",
+                            disabled=manifest_terkunci
+                        )
+                        aksi_lain = st.radio(
+                            "Aksi:",
+                            ["Tambah", "Kurangi"],
+                            horizontal=True,
+                            key=f"lain_aksi_{active_mnf}",
+                            disabled=manifest_terkunci
+                        )
+                        btn_lain = st.button("Simpan Barang", type="primary", key=f"btn_lain_{active_mnf}", disabled=manifest_terkunci)
+
+                        if btn_lain:
+                            jumlah_i = int(jumlah_lain)
+                            ada_i = box_lain_aktif.get(kategori_lain, 0)
+                            if aksi_lain == "Kurangi" and jumlah_i > ada_i:
+                                st.error(f"❌ Box {kategori_lain} pada manifest ini hanya {ada_i}.")
+                            else:
+                                with st.spinner("⏳ Menyimpan barang ke manifest..."):
+                                    try:
+                                        sh = get_spreadsheet()
+
+                                        ws_m = sh.worksheet("Manifest log")
+                                        ws_items = get_or_init_manifest_items_ws(sh)
+                                        header_m = ws_m.row_values(1)
+
+                                        mnf_col_idx = header_m.index("Nomor Manifest") + 1 if "Nomor Manifest" in header_m else 1
+                                        tbox_idx = header_m.index("Jumlah Box") + 1 if "Jumlah Box" in header_m else 5
+
+                                        row_idx = None
+                                        for idx_m, val_m in enumerate(ws_m.col_values(mnf_col_idx), start=1):
+                                            if str(val_m).strip() == str(active_mnf):
+                                                row_idx = idx_m
+                                                break
+
+                                        if row_idx:
+                                            bekukan_manifest_lama(ws_items, ws_m, items_by_mnf, manifest_lama, [str(active_mnf).strip()])
+
+                                            row_values = ws_m.row_values(row_idx)
+                                            try:
+                                                current_total_box = int(float(row_values[tbox_idx - 1])) if len(row_values) >= tbox_idx and row_values[tbox_idx - 1] != '' else 0
+                                            except Exception:
+                                                current_total_box = 0
+
+                                            if aksi_lain == "Tambah":
+                                                tulis_items_manifest(ws_items, str(active_mnf).strip(), [(kategori_lain, kategori_lain, jumlah_i)])
+                                                delta = jumlah_i
+                                            else:
+                                                kurangi_items_manifest(ws_items, str(active_mnf).strip(), kategori_lain, jumlah_i)
+                                                delta = -jumlah_i
+
+                                            if items_aktif:
+                                                new_total_box = hitung_total_manifest(ws_items, str(active_mnf).strip())
+                                            else:
+                                                new_total_box = max(0, current_total_box + delta)
+
+                                            ws_m.update_cell(row_idx, tbox_idx, int(new_total_box))
+
+                                            st.cache_data.clear()
+                                            for k in list(st.session_state.keys()):
+                                                if k.startswith("lain_") and str(active_mnf) in k:
+                                                    del st.session_state[k]
+
+                                            kata_aksi = "ditambahkan ke" if aksi_lain == "Tambah" else "dikurangi dari"
+                                            flash("success", f"✅ {kategori_lain} {jumlah_i} box berhasil {kata_aksi} manifest!")
+                                            st.rerun()
+                                        else:
+                                            st.error("❌ Baris manifest tidak ditemukan di database.")
+                                    except Exception as e:
+                                        st.error(f"❌ Gagal menyimpan barang: {e}")
                     st.markdown("---")
 
                     if not df_branch_all.empty:
@@ -2404,6 +2522,7 @@ else:
                     else:
                         df_detail_manifest = pd.DataFrame()
 
+                    df_detail_manifest = tambah_baris_barang_lain(df_detail_manifest, box_lain_aktif, wilayah)
                     if not df_detail_manifest.empty:
                         mnf_box_int = ke_int(row_info.get("Jumlah Box", 0))
                         mnf_baru_format = str(active_mnf).strip() not in manifest_lama
