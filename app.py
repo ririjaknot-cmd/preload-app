@@ -2040,7 +2040,7 @@ else:
                     st.info(f"**Daftar Zona:** {row_info.get('Zona Mezzanine')} | **Jumlah Box:** {box_tampilkan} | **Waktu Buat:** {row_info.get('Waktu Buat')}")
 
                     if manifest_terkunci:
-                        st.caption("Manifest berstatus Delivered: hanya dapat dilihat dan didownload.")
+                        st.caption("Manifest berstatus Delivered: hanya dapat dilihat dan download surat jalan.")
 
                     col_scan_in, col_scan_out = st.columns(2)
 
