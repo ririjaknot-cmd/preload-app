@@ -2383,8 +2383,7 @@ else:
                         if i_i in KATEGORI_BARANG_LAIN:
                             box_lain_aktif[i_i] = box_lain_aktif.get(i_i, 0) + b_i
 
-                    with st.expander("📦 Tambah Invoice / CS / Titipan", expanded=False):
-                        st.markdown("Tambahkan barang non-ID ke manifest ini. Jumlah box masuk ke total manifest dan surat jalan.")
+                    with st.expander("Tambah Invoice / CS / Titipan", expanded=False):
                         if box_lain_aktif:
                             st.caption("Saat ini: " + ", ".join(f"{k_l} {v_l} box" for k_l, v_l in box_lain_aktif.items()))
 
@@ -2409,15 +2408,15 @@ else:
                             key=f"lain_aksi_{active_mnf}",
                             disabled=manifest_terkunci
                         )
-                        btn_lain = st.button("Simpan Barang", type="primary", key=f"btn_lain_{active_mnf}", disabled=manifest_terkunci)
+                        btn_lain = st.button("Simpan", type="primary", key=f"btn_lain_{active_mnf}", disabled=manifest_terkunci)
 
                         if btn_lain:
                             jumlah_i = int(jumlah_lain)
                             ada_i = box_lain_aktif.get(kategori_lain, 0)
                             if aksi_lain == "Kurangi" and jumlah_i > ada_i:
-                                st.error(f"❌ Box {kategori_lain} pada manifest ini hanya {ada_i}.")
+                                st.error(f"Box {kategori_lain} pada manifest ini hanya {ada_i}.")
                             else:
-                                with st.spinner("⏳ Menyimpan barang ke manifest..."):
+                                with st.spinner("Menyimpan barang ke manifest..."):
                                     try:
                                         sh = get_spreadsheet()
 
@@ -2463,12 +2462,12 @@ else:
                                                     del st.session_state[k]
 
                                             kata_aksi = "ditambahkan ke" if aksi_lain == "Tambah" else "dikurangi dari"
-                                            flash("success", f"✅ {kategori_lain} {jumlah_i} box berhasil {kata_aksi} manifest!")
+                                            flash("success", f"{kategori_lain} {jumlah_i} box berhasil {kata_aksi} manifest!")
                                             st.rerun()
                                         else:
-                                            st.error("❌ Baris manifest tidak ditemukan di database.")
+                                            st.error("Baris manifest tidak ditemukan di database.")
                                     except Exception as e:
-                                        st.error(f"❌ Gagal menyimpan barang: {e}")
+                                        st.error(f"Gagal menyimpan barang: {e}")
                     st.markdown("---")
 
                     if not df_branch_all.empty:
