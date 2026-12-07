@@ -28,7 +28,7 @@ WIB = datetime.timezone(datetime.timedelta(hours=7))
 
 
 def now_wib():
-    return datetime.datetime.now(WIB).replace(tzinfo=None)
+    return datetime.datetimeX.now(WIB).replace(tzinfo=None)
 
 
 @lru_cache(maxsize=None)
