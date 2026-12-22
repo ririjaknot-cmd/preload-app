@@ -1043,9 +1043,6 @@ else:
                 box_lain_cabang = hitung_box_barang_lain_per_cabang(load_cached_manifest_log(), load_cached_manifest_items())
             except Exception:
                 pass
-
-            if "Jumlah Box" in df_database.columns:
-
             
             if "Status" in df_sum_base.columns:
                 clean_st_sum = [
