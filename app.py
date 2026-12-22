@@ -418,6 +418,28 @@ def gabungkan_baris_grup(df, kol_id, grup_aktif, ids_dalam_manifest):
             baris_baru.append(r)
     return pd.DataFrame(baris_baru).reset_index(drop=True)
 
+def hitung_box_barang_lain_per_cabang(df_manifest, df_items):
+    """{cabang: total box Invoice/CS/Titipan pada seluruh manifest cabang tersebut} (dari Manifest log + Manifest Items)."""
+    hasil = {}
+    if df_manifest is None or df_manifest.empty or df_items is None or df_items.empty:
+        return hasil
+    if "Nomor Manifest" not in df_manifest.columns or "Tujuan Pengiriman" not in df_manifest.columns:
+        return hasil
+
+    nama_cabang, _ = seragamkan_nama_cabang(df_manifest["Tujuan Pengiriman"])
+    cabang_by_mnf = {
+        str(nomor).strip(): cab
+        for nomor, cab in zip(df_manifest["Nomor Manifest"].tolist(), nama_cabang.tolist())
+    }
+    for _, r in df_items.iterrows():
+        if bersihkan_id(r.get("ID", "")) not in KATEGORI_BARANG_LAIN:
+            continue
+        cab = cabang_by_mnf.get(str(r.get("Nomor Manifest", "")).strip())
+        if not cab:
+            continue
+        hasil[cab] = hasil.get(cab, 0) + ke_int(r.get("Jumlah Box", 0))
+    return hasil
+
 def tambah_baris_barang_lain(df, box_lain, tujuan):
     """Menambah baris Invoice/CS/Titipan ke tabel detail: Jumlah Box = Progress = jumlah box barang tersebut."""
     if not box_lain:
@@ -1016,7 +1038,13 @@ else:
         st.title(" Summary Status Cabang")
 
         if not df_database.empty and "Tujuan Pengiriman" in df_database.columns:
-            df_sum_base = df_database.copy()
+            box_lain_cabang = {}
+            try:
+                box_lain_cabang = hitung_box_barang_lain_per_cabang(load_cached_manifest_log(), load_cached_manifest_items())
+            except Exception:
+                pass
+
+            if "Jumlah Box" in df_database.columns:
 
             
             if "Status" in df_sum_base.columns:
@@ -1055,7 +1083,14 @@ else:
                     .sort_values("_cabang_bersih")
                 )
                 df_summary.columns = ["Tujuan Pengiriman", "Total Jumlah Box"]
-                st.dataframe(df_summary, use_container_width=True, hide_index=True)
+                if box_lain_cabang:
+                    df_lain = pd.DataFrame(
+                        [{"Tujuan Pengiriman": c, "Total Jumlah Box": b} for c, b in box_lain_cabang.items()]
+                    )
+                    df_summary = (
+                        pd.concat([df_summary, df_lain], ignore_index=True)
+                        .groupby("Tujuan Pengiriman", as_index=False)["Total Jumlah Box"].sum()
+                    )
             else:
                 df_summary = (
                     df_sum_base.groupby("_cabang_bersih", as_index=False)
